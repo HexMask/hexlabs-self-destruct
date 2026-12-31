@@ -1,6 +1,9 @@
 name: Publish verified Self Destruct 1.4.0 to PyPI
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-pypi.yml']
 permissions:
   contents: read
 jobs:
