@@ -42,3 +42,7 @@ pipx uninstall hexlabs-self-destruct
 ```
 
 Version 1.3.9 is published on [PyPI](https://pypi.org/project/hexlabs-self-destruct/1.3.9/) and uses no runtime third-party Python packages.
+
+## License
+
+HexLabs Self Destruct is distributed under the [MIT License](LICENSE), including the original version 1.3.9 source.
