@@ -38,16 +38,39 @@ FONT = {
     '9': ['11111','10001','11111','00001','11111'],
 }
 
+DEFAULT_JUMP_BEFORE = 5.0
+
 class Countdown:
-    """Relies on monotonic time, never wall-clock time or any device action."""
-    def __init__(self, now, minutes=None, rng=None):
+    """Monotonic countdown, with adjustable whole-minute jumps."""
+    def __init__(self, now, minutes=None, rng=None, *, start_seconds=None,
+                 jump_before=DEFAULT_JUMP_BEFORE, jump_minutes=(1,3)):
+        if minutes is not None and (type(minutes) is not int or not 1<=minutes<=5):
+            raise ValueError("minutes must be an integer from 1 to 5")
+        if start_seconds is not None and (minutes is not None or
+                not math.isfinite(start_seconds) or not 1<=start_seconds<=359):
+            raise ValueError("start_seconds must be 1–359, without minutes")
+        if not math.isfinite(jump_before) or not .1<=jump_before<=60:
+            raise ValueError("jump_before must be 0.1–60 seconds")
+        low,high=jump_minutes
+        if type(low) is not int or type(high) is not int or not 1<=low<=high<=5:
+            raise ValueError("jump_minutes must be 1–5, MIN <= MAX")
         self.rng = rng or random.Random()
-        self.deadline = now + (self.rng.uniform(240,359.998) if minutes is None else 60*minutes+self.rng.randrange(13,54))
-        self.jump_at = self.pick_jump()
+        self.jump_before = float(jump_before)
+        self.jump_minutes = (low,high)
+        duration = (start_seconds if start_seconds is not None else
+                    self.rng.uniform(240,359.998) if minutes is None else
+                    60*minutes+self.rng.randrange(13,54))
+        self.deadline = now + duration
+        self.jump_at = self.pick_jump(duration)
         self.jumps = 0
 
-    def pick_jump(self):
-        return self.rng.uniform(1.05,2.5) if self.rng.random()<.08 else self.rng.uniform(4,58.5)
+    def pick_jump(self, initial_duration=None):
+        ceiling=self.jump_before if initial_duration is None else min(self.jump_before,initial_duration)
+        # Keep the trigger strictly inside the selected window, even when
+        # the user chooses a very short window or starts under the threshold.
+        lower=min(1.05,ceiling*.5)
+        upper=ceiling-min(.05,ceiling*.1)
+        return self.rng.uniform(lower,upper)
 
     def remaining(self, now):
         remaining = self.deadline - now
@@ -58,8 +81,9 @@ class Countdown:
             self.jump_at = self.pick_jump()
             self.jumps += 1
         elif remaining <= self.jump_at:
-            # Every normal jump occurs strictly inside the last positive minute.
-            self.deadline += 60*self.rng.choice((1,2,3))
+            # Normal jumps preserve the fractional seconds and occur only
+            # inside the configured, strictly positive final window.
+            self.deadline += 60*self.rng.randint(*self.jump_minutes)
             self.jump_at = self.pick_jump()
             self.jumps += 1
         return max(.001, self.deadline-now)
@@ -313,13 +337,15 @@ def alternating_levels(now,count):
     span=count-1-base
     return base+round(span*phase),base+round(span*(1-phase))
 
-def run(win,minutes,color,alarm,reduced_motion):
+def run(win,minutes,color,alarm,reduced_motion,start_seconds=None,
+        jump_before=DEFAULT_JUMP_BEFORE,jump_minutes=(1,3)):
     try:curses.curs_set(0)
     except curses.error:pass
     win.timeout(25)
     warning,timer,levels,fades,signs,mark=palette(win,color)
     fade=ClockFade(time.monotonic())
-    countdown=Countdown(time.monotonic(),minutes)
+    countdown=Countdown(time.monotonic(),minutes,start_seconds=start_seconds,
+                        jump_before=jump_before,jump_minutes=jump_minutes)
     last=None
     last_beep=0
     while True:
@@ -369,7 +395,7 @@ def self_test():
         v=fine.remaining(i/40)
         assert 0<v<360
         if v>last:
-            assert 0 < before < 60 and math.ceil(before*1000) < 60000
+            assert 0 < before < DEFAULT_JUMP_BEFORE and math.ceil(before*1000) < 5000
             assert abs((v-last+.025)/60-round((v-last+.025)/60))<1e-8
         last=v
     for seed in range(100):
@@ -379,7 +405,7 @@ def self_test():
             v = c.remaining(tick)
             assert 0 < v < 360
             if v > before:
-                assert 0 < before < 60
+                assert 0 < before < DEFAULT_JUMP_BEFORE
     for seed in range(1000):
         first=Countdown(0,rng=random.Random(seed))
         assert 240<=first.deadline<359.999
@@ -392,20 +418,56 @@ def self_test():
         if len(main)>1:
             assert abs(len(main)-2*len(minor))<=1
             assert abs(len(title)-1.75*len(main))<=.5
-    print(f'PASS: all normal jumps occur strictly between 00:00 and 01:00; 48 simulated hours, {increases} disguised whole-minute jumps; 40 Hz fractional clock; strictly between zero and six minutes.')
+    # Exercise the exposed bounds and fixed or randomized minute increments.
+    switches=0
+    for window,amount,start in ((.1,(1,1),1),(1,(2,2),359),(5,(1,3),4),
+                                (12,(2,4),90),(60,(5,5),180)):
+        for seed in range(8):
+            engine=Countdown(0,rng=random.Random(seed),start_seconds=start,
+                             jump_before=window,jump_minutes=amount)
+            assert engine.remaining(0)==start
+            assert 0<engine.jump_at<min(window,start)
+            for n in range(1,24001):
+                tick=n/40
+                prior=engine.deadline-tick
+                v=engine.remaining(tick)
+                assert 0<v<360
+                if v>prior:
+                    assert 0<prior<window
+                    added=(v-prior)/60
+                    assert abs(added-round(added))<1e-8 and amount[0]<=round(added)<=amount[1]
+                    switches+=1
+    assert switches>100
+    for kwargs in (dict(minutes=0),dict(minutes=6),dict(minutes=2,start_seconds=10),
+                   dict(start_seconds=0),dict(start_seconds=360),dict(start_seconds=float('nan')),
+                   dict(jump_before=0),dict(jump_before=61),dict(jump_before=float('inf')),
+                   dict(jump_minutes=(0,1)),dict(jump_minutes=(3,2)),dict(jump_minutes=(1,6))):
+        try: Countdown(0,**kwargs)
+        except ValueError: pass
+        else: raise AssertionError(f"accepted invalid settings: {kwargs}")
+    print(f'PASS: normal default jumps occur strictly inside the final five seconds; 48 simulated hours, {increases} whole-minute jumps; {switches} adjustable-window jumps; 40 Hz fractional clock; always positive and below six minutes.')
 
 def main():
     p=argparse.ArgumentParser(description='Infinite pretend self-destruct timer. No destructive functionality.')
-    p.add_argument('--version',action='version',version='HexLabs Self Destruct 1.3.9')
-    p.add_argument('--minutes',type=int,default=None,help='override randomized 4–6 minute start (1–5)')
+    p.add_argument('--version',action='version',version='HexLabs Self Destruct 1.4.0')
+    starting=p.add_mutually_exclusive_group()
+    starting.add_argument('--minutes',type=int,default=None,help='start within the selected minute (1–5; default randomized 4–6)')
+    starting.add_argument('--start-seconds','--seconds',type=float,metavar='SECONDS',help='exact initial countdown (1–359 seconds)')
+    p.add_argument('--jump-before',type=float,default=DEFAULT_JUMP_BEFORE,metavar='SECONDS',help='jump at a random positive time below this window (0.1–60; default 5)')
+    p.add_argument('--jump-minutes',type=int,nargs=2,default=(1,3),metavar=('MIN','MAX'),help='randomized whole minutes added per jump (1–5; default 1 3)')
     p.add_argument('--color',choices=['red','amber','green'],default='red',help='countdown color')
     p.add_argument('--alarm',action='store_true',help='enable optional terminal bell')
     p.add_argument('--reduced-motion',action='store_true',help='disable the border pulse and clock brightness fades')
     p.add_argument('--self-test',action='store_true')
     a=p.parse_args()
+    try:
+        Countdown(0,a.minutes,random.Random(0),start_seconds=a.start_seconds,
+                  jump_before=a.jump_before,jump_minutes=a.jump_minutes)
+    except ValueError as error:
+        p.error(str(error))
     if a.self_test:self_test();return
-    if a.minutes is not None and not 1<=a.minutes<=5:p.error('--minutes must be 1–5 (always under six minutes)')
-    try:curses.wrapper(run,a.minutes,a.color,a.alarm,a.reduced_motion)
+    try:curses.wrapper(run,a.minutes,a.color,a.alarm,a.reduced_motion,
+                       a.start_seconds,a.jump_before,tuple(a.jump_minutes))
     except KeyboardInterrupt:pass
     except curses.error:print('Open this in a normal terminal (not an output-only console).')
 if __name__=='__main__':main()
