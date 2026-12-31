@@ -1,12 +1,12 @@
 # HexLabs Self Destruct
 
-**Impending doom, indefinitely postponed.
+**Impending doom, indefinitely postponed.**
 
 ![Self Destruct countdown demo](docs/self-destruct-preview.gif)
 
-*Ten-second preview rendered by the actual 1.3.9 countdown engine and terminal drawing routine.***
+*Ten-second preview rendered by the actual 1.3.9 countdown engine and terminal drawing routine.*
 
-A full-screen terminal effect starring a large, clean red warning, thin seven-segment countdown, half-height milliseconds and a gradually intensifying red border. The default starts randomly between four and six minutes. At discreet moments strictly below 01:00 and above 00:00 the minute count increases by one to three whole minutes, occasionally very close to zero. It never reaches zero or six minutes. No rain, no on-screen footer, no destructive functionality, no network access. Sound is off by default; optional terminal bell with --alarm.
+A cinematic Linux terminal animation: a harmless fake self-destruct timer, built with Python and curses. A full-screen effect starring a large, clean red warning, thin seven-segment countdown, half-height milliseconds and a gradually intensifying red border. The default starts randomly between four and six minutes. At discreet moments strictly below 01:00 and above 00:00 the minute count increases by one to three whole minutes, occasionally very close to zero. It never reaches zero or six minutes. No rain, no on-screen footer, no destructive functionality, no network access. Sound is off by default; optional terminal bell with --alarm.
 
 ## Install
 
